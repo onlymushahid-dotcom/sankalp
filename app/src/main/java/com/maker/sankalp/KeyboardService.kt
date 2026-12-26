@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
+import android.net.VpnService
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
@@ -47,6 +48,8 @@ class KeyboardService : InputMethodService() {
     private var sosView: TextView? = null
     private var repeatRun: Runnable? = null
     private val resetStatus = Runnable { showDefaultStatus() }
+    private var rowDp = 52f
+    private var scale = 1f
 
     override fun onEvaluateFullscreenMode(): Boolean = false
 
@@ -70,16 +73,13 @@ class KeyboardService : InputMethodService() {
         bar.addView(st, LinearLayout.LayoutParams(0, WRAP, 1f))
         status = st
 
-        val paste = pill("Paste", Pal.KEY)
-        paste.setOnClickListener { onPaste() }
-        bar.addView(paste, LinearLayout.LayoutParams(WRAP, WRAP).apply { rightMargin = px(6f) })
-
         val sos = pill("SOS", Pal.ACCENT)
         sos.setOnClickListener { openApp(3) }
         bar.addView(sos, LinearLayout.LayoutParams(WRAP, WRAP))
         sosView = sos
 
         root.addView(bar, LinearLayout.LayoutParams(MATCH, px(40f)))
+        root.addView(toolRow())
 
         val rb = LinearLayout(this)
         rb.orientation = LinearLayout.VERTICAL
@@ -105,6 +105,7 @@ class KeyboardService : InputMethodService() {
         urgeReason = -1
         sosView?.visibility = if (isSpare()) View.GONE else View.VISIBLE
         render()
+        ensureVpn()
         showDefaultStatus()
         maybeCheckUsage()
     }
@@ -125,6 +126,8 @@ class KeyboardService : InputMethodService() {
     private fun render() {
         val rb = rowsBox ?: return
         rb.removeAllViews()
+        rowDp = try { Store.keyH(this).toFloat() } catch (e: Exception) { 52f }
+        scale = rowDp / 48f
         if (locked) {
             rb.addView(lockPanel())
             return
@@ -168,6 +171,23 @@ class KeyboardService : InputMethodService() {
             rb.addView(r)
         }
         rb.addView(bottomRow())
+    }
+
+    // ------------------------------------------------------------------ copy / paste tools
+
+    private fun toolRow(): LinearLayout {
+        val r = LinearLayout(this)
+        r.orientation = LinearLayout.HORIZONTAL
+        r.layoutParams = LinearLayout.LayoutParams(MATCH, px(38f))
+        r.addView(chip("Select all", Pal.KEY, 36f) { editAction(android.R.id.selectAll) })
+        r.addView(chip("Copy", Pal.KEY, 36f) { editAction(android.R.id.copy) })
+        r.addView(chip("Cut", Pal.KEY, 36f) { editAction(android.R.id.cut) })
+        r.addView(chip("Paste", Pal.ACCENT, 36f) { onPaste() })
+        return r
+    }
+
+    private fun editAction(id: Int) {
+        currentInputConnection?.performContextMenuAction(id)
     }
 
     // ------------------------------------------------------------------ panels
@@ -247,7 +267,7 @@ class KeyboardService : InputMethodService() {
         return t
     }
 
-    private fun chip(text: String, color: Int, action: () -> Unit): TextView {
+    private fun chip(text: String, color: Int, heightDp: Float = 42f, action: () -> Unit): TextView {
         val t = TextView(this)
         t.text = text
         t.textSize = 13f
@@ -255,8 +275,8 @@ class KeyboardService : InputMethodService() {
         t.gravity = Gravity.CENTER
         t.background = box(color, 10f)
         t.setOnClickListener { action() }
-        val lp = LinearLayout.LayoutParams(0, px(42f), 1f)
-        lp.setMargins(px(3f), px(3f), px(3f), px(3f))
+        val lp = LinearLayout.LayoutParams(0, px(heightDp), 1f)
+        lp.setMargins(px(3f), px(2f), px(3f), px(2f))
         t.layoutParams = lp
         return t
     }
@@ -278,7 +298,7 @@ class KeyboardService : InputMethodService() {
     private fun newRow(): LinearLayout {
         val r = LinearLayout(this)
         r.orientation = LinearLayout.HORIZONTAL
-        r.layoutParams = LinearLayout.LayoutParams(MATCH, px(46f))
+        r.layoutParams = LinearLayout.LayoutParams(MATCH, px(rowDp))
         return r
     }
 
@@ -339,7 +359,7 @@ class KeyboardService : InputMethodService() {
     ): TextView {
         val t = TextView(this)
         t.text = label
-        t.textSize = size
+        t.textSize = size * scale
         t.setTextColor(textColor)
         t.gravity = Gravity.CENTER
         t.background = box(color, 8f)
@@ -479,12 +499,22 @@ class KeyboardService : InputMethodService() {
     private fun customWords(): List<String> =
         try { Store.customWords(this) } catch (e: Exception) { emptyList<String>() }
 
+    /** Words that are blocked only inside one specific app (currently Instagram). */
+    private fun appExtra(): List<String> {
+        val pkg = currentInputEditorInfo?.packageName ?: return emptyList()
+        if (pkg != "com.instagram.android" && pkg != "com.instagram.lite") return emptyList()
+        return try { Store.igWords(this) } catch (e: Exception) { emptyList<String>() }
+    }
+
+    private fun customSites(): List<String> =
+        try { Store.customSites(this) } catch (e: Exception) { emptyList<String>() }
+
     /** Returns true when the field contained a blocked keyword (field is wiped, action NOT sent). */
     private fun guard(ic: InputConnection): Boolean {
         val before = ic.getTextBeforeCursor(500, 0)?.toString() ?: ""
         val after = ic.getTextAfterCursor(500, 0)?.toString() ?: ""
         if (before.isEmpty() && after.isEmpty()) return false
-        if (!Blocklist.isBlocked(before + after, customWords())) return false
+        if (!Blocklist.isBlocked(before + after, customWords(), customSites(), appExtra())) return false
 
         ic.deleteSurroundingText(before.length, after.length)
         if (before.length >= 500 || after.length >= 500) {
@@ -506,7 +536,7 @@ class KeyboardService : InputMethodService() {
             if (cs != null) txt = cs.toString()
         }
         if (txt.isEmpty()) return
-        if (Blocklist.isBlocked(txt, customWords())) {
+        if (Blocklist.isBlocked(txt, customWords(), customSites(), appExtra())) {
             registerBlock("PASTE BLOCKED")
             return
         }
@@ -548,10 +578,25 @@ class KeyboardService : InputMethodService() {
         s.setTextColor(Pal.DIM)
     }
 
+    /** Keeps the website blocker alive: restarts it whenever the keyboard opens. */
+    private fun ensureVpn() {
+        try {
+            if (Store.vpnWanted(this) && !DnsVpnService.running && VpnService.prepare(this) == null) {
+                startService(Intent(this, DnsVpnService::class.java))
+            }
+        } catch (e: Exception) { }
+    }
+
+    private fun vpnWarn(): Boolean = Store.vpnWanted(this) && !DnsVpnService.running
+
     private fun statusLines(): String {
-        if (Store.mode(this) == "spare") return "SANKALP  •  spare device protected"
+        if (Store.mode(this) == "spare") {
+            return if (vpnWarn()) "SANKALP  •  spare device protected\nWebsite blocker band hai: Mode tab se ON karo"
+            else "SANKALP  •  spare device protected"
+        }
         val l1 = "SANKALP  •  ${Store.streakDays(this)} din clean"
         val l2 = when {
+            vpnWarn() -> "Website blocker band hai: Mode tab se ON karo"
             Store.needMorning(this) -> "Subah ka journal baaki: aaj ke targets likho"
             Store.needEvening(this) -> "Sham ka journal baaki: aaj kya achieve kiya?"
             else -> {

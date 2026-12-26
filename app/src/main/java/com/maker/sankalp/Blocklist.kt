@@ -11,6 +11,22 @@ package com.maker.sankalp
  */
 object Blocklist {
 
+    // Well-known adult-industry names. Phrases match as whole words ("mia khalifa", "mia_khalifa"),
+    // handles match inside one token ("miakhalifa", "@miakhalifa", "miakhalifa.com").
+    private val NAME_PHRASES = listOf(
+        "mia khalifa", "sunny leone", "johnny sins", "riley reid", "lana rhoades", "eva elfie",
+        "angela white", "mia malkova", "abella danger", "dani daniels", "kendra lust", "sasha grey",
+        "asa akira", "adriana chechik", "elsa jean", "brandi love", "nicole aniston", "kira noir",
+        "violet myers", "lexi luna", "gianna dior", "emily willis", "madison ivy", "alexis texas",
+        "jenna jameson", "tori black", "stella cox", "lisa ann", "jordi el nino polla"
+    )
+
+    private val NAME_HANDLES = listOf(
+        "miakhalifa", "sunnyleone", "johnnysins", "rileyreid", "lanarhoades", "evaelfie",
+        "miamalkova", "abelladanger", "danidaniels", "kendralust", "sashagrey", "asaakira",
+        "adrianachechik", "brandilove", "nicoleaniston", "kiranoir", "jennajameson"
+    )
+
     private val CONTAINS = listOf(
         "porn", "xvideo", "xnxx", "xhamster", "redtube", "brazzers", "hentai", "onlyfans",
         "bangbros", "chaturbate", "stripchat", "spankbang", "livejasmin", "fapello", "rule34",
@@ -19,7 +35,7 @@ object Blocklist {
         "indiansex", "desisex", "hindisex", "chudai", "chudayi", "antarvasna", "kamukta",
         "mastram", "savitabhabhi", "camgirl", "nudepic", "nudephoto", "nudevideo",
         "blowjob", "handjob", "cumshot", "creampie", "gangbang", "bukkake", "camsex", "freeporn"
-    )
+    ) + NAME_HANDLES
 
     private val WORDS = hashSetOf(
         "sex", "sexy", "sexi", "sexx", "nude", "nudes", "naked", "nsfw", "xxx", "milf",
@@ -35,7 +51,7 @@ object Blocklist {
         "hot girls", "hot aunty", "hot bhabhi", "desi bhabhi", "desi aunty", "bold scene",
         "bold scenes", "bold video", "bold videos", "live cam", "live cams",
         "bf video", "bf videos", "bf film"
-    )
+    ) + NAME_PHRASES
 
     private val LEET = mapOf(
         '0' to 'o', '1' to 'i', '3' to 'e', '4' to 'a', '5' to 's', '7' to 't', '@' to 'a', '$' to 's'
@@ -47,10 +63,39 @@ object Blocklist {
     fun normalize(raw: String): String =
         tokens(raw).joinToString(" ") { if (it.any { c -> c.isLetter() }) leet(it) else it }
 
-    fun isBlocked(text: String, custom: List<String>): Boolean = hit(text, custom) != null
+    fun isBlocked(
+        text: String,
+        custom: List<String>,
+        sites: List<String> = emptyList(),
+        extra: List<String> = emptyList()
+    ): Boolean = hit(text, custom, sites, extra) != null
+
+    /** "https://www.Reddit.com/r/x?y" -> "reddit.com". Empty string if it is not a hostname. */
+    fun normalizeSite(raw: String): String {
+        var s = raw.trim().lowercase()
+        s = s.removePrefix("https://").removePrefix("http://")
+        s = s.substringBefore('/').substringBefore('?').substringBefore('#').substringBefore(':')
+        s = s.removePrefix("www.").trim('.')
+        if (!s.contains('.')) return ""
+        if (!s.all { it.isLetterOrDigit() || it == '.' || it == '-' }) return ""
+        return s
+    }
 
     /** Returns the matched term, or null. */
-    fun hit(text: String, custom: List<String>): String? {
+    fun hit(
+        text: String,
+        custom: List<String>,
+        sites: List<String> = emptyList(),
+        extra: List<String> = emptyList()
+    ): String? {
+        // typed URLs / domains: "bongacams.com", "https://reddit.com/r/x"
+        for (piece in text.split(' ', '\n', '\t')) {
+            if (!piece.contains('.')) continue
+            val host = normalizeSite(piece)
+            if (host.isEmpty()) continue
+            val d = hitDomain(host, custom, sites)
+            if (d != null) return d
+        }
         val toks = tokens(text)
         if (toks.isEmpty()) return null
         val vs = toks.map { variants(it) }
@@ -58,10 +103,12 @@ object Blocklist {
         for (group in vs) for (v in group) {
             for (k in CONTAINS) if (v.contains(k)) return k
             if (v in WORDS) return v
+            if (extra.isNotEmpty() && extra.contains(v)) return v
         }
 
         val joined = " " + toks.joinToString(" ") + " "
         for (p in PHRASES) if (joined.contains(" $p ")) return p
+        for (x in extra) if (x.contains(' ') && joined.contains(" $x ")) return x
 
         for (c in custom) {
             if (c.isEmpty()) continue
@@ -73,6 +120,34 @@ object Blocklist {
                     if (ok) return c
                 }
             }
+        }
+        return null
+    }
+
+
+    private val DOMAINS = listOf(
+        "bongacams.com", "cam4.com", "myfreecams.com", "erome.com", "thothub.to", "javhd.com",
+        "eroprofile.com", "luscious.net", "gelbooru.com", "danbooru.donmai.us", "e621.net",
+        "sex.com", "literotica.com", "nhentai.net", "e-hentai.org", "desikahani.net", "kamababa.com",
+        "tube8.com", "beeg.com", "tnaflix.com", "txxx.com", "hclips.com", "fapello.com"
+    )
+
+    /**
+     * DNS-level check for a hostname. Stricter-safe than hit(): only long unambiguous terms,
+     * known domains and the user's custom single-word keywords (4+ letters), no short words.
+     */
+    fun hitDomain(host: String, custom: List<String>, sites: List<String> = emptyList()): String? {
+        val h = host.lowercase().trimEnd('.')
+        if (h.isEmpty()) return null
+        for (d in sites) if (h == d || h.endsWith(".$d")) return d
+        for (d in DOMAINS) if (h == d || h.endsWith(".$d")) return d
+        val toks = tokens(h)
+        for (t in toks) for (v in variants(t)) {
+            for (k in CONTAINS) if (v.contains(k)) return k
+        }
+        for (c in custom) {
+            if (c.contains(' ') || c.length < 4) continue
+            for (t in toks) for (v in variants(t)) if (v.contains(c)) return c
         }
         return null
     }

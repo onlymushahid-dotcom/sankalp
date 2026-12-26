@@ -2,4 +2,6 @@
 <resources>
     <string name="app_name">Sankalp</string>
     <string name="ime_name">Sankalp Keyboard</string>
+    <string name="guard_name">Sankalp Guard</string>
+    <string name="guard_desc">Sankalp ko uninstall ya band hone se bachata hai aur browser/social apps mein Sankalp keyboard zaroori rakhta hai. Screen ka text sirf is device par padha jata hai, kahin bheja nahi jata.</string>
 </resources>

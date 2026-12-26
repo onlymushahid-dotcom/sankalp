@@ -2,11 +2,14 @@ package com.maker.sankalp
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.CountDownTimer
@@ -66,6 +69,7 @@ class MainActivity : Activity() {
 
         setContentView(root)
         if (Store.mode(this) == "main" && Store.level(this) > 0) Usage.schedule(this)
+        ensureVpn()
         show(tab)
     }
 
@@ -76,7 +80,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (tab == T_HOME) show(T_HOME)   // refresh keyboard-setup status after returning from Settings
+        if (tab == T_HOME || tab == T_MODE) show(tab)   // refresh setup/protection status after returning from Settings
     }
 
     override fun onStop() {
@@ -315,6 +319,26 @@ class MainActivity : Activity() {
         val current = isDefault()
         tv(k, (if (enabled) "✓ " else "✗ ") + "Keyboard enable", 14f, if (enabled) Pal.GOOD else Pal.WARN)
         tv(k, (if (current) "✓ " else "✗ ") + "Default keyboard", 14f, if (current) Pal.GOOD else Pal.WARN)
+        val sz = LinearLayout(this)
+        sz.orientation = LinearLayout.HORIZONTAL
+        sz.gravity = Gravity.CENTER_VERTICAL
+        val szTxt = tv(sz, "Keyboard size: ${Store.keyH(this)}", 14f, Pal.TXT, true)
+        (szTxt.layoutParams as LinearLayout.LayoutParams).width = 0
+        (szTxt.layoutParams as LinearLayout.LayoutParams).weight = 1f
+        val smaller = btn(sz, "-", false) {
+            Store.setKeyH(this, maxOf(44, Store.keyH(this) - 4))
+            show(tab)
+        }
+        val bigger = btn(sz, "+", false) {
+            Store.setKeyH(this, minOf(68, Store.keyH(this) + 4))
+            show(tab)
+        }
+        for (b in listOf(smaller, bigger)) {
+            val lp = b.layoutParams as LinearLayout.LayoutParams
+            lp.width = dp(56)
+            lp.leftMargin = dp(8)
+        }
+        k.addView(sz, LinearLayout.LayoutParams(-1, -2))
         if (!enabled) {
             btn(k, "1) Settings kholo, Sankalp ON karo") {
                 startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
@@ -645,23 +669,89 @@ class MainActivity : Activity() {
         tv(col, "Blocklist", 28f, Pal.TXT, true)
         tv(
             col,
-            "Built-in: ${Blocklist.builtInCount()} terms (hata nahi sakte). Custom keyword add karna turant hota hai, hatane mein $hrs ghante lagte hain.",
+            "Built-in: ${Blocklist.builtInCount()} terms (hata nahi sakte). Add karna turant hota hai, hatane mein $hrs ghante lagte hain.",
             13f, Pal.DIM
         )
         spacer(col)
 
+        // ---- keywords
         val a = card(col)
+        tv(a, "Keyword / phrase block", 16f, Pal.TXT, true)
         val f = field(a, "Custom keyword ya phrase")
-        btn(a, "Block karo") {
+        btn(a, "Keyword block karo") {
             if (Store.addKeyword(this, f.text.toString())) show(T_BLOCK) else toast("Kuch likho")
         }
+        listCard(
+            col, "Tumhare custom keywords", Store.keywords(this), hrs,
+            { w -> Store.requestRemove(this, w) }, { w -> Store.cancelRemove(this, w) }
+        )
 
+        // ---- websites
+        val w = card(col)
+        tv(w, "Website block", 16f, Pal.TXT, true)
+        tv(w, "Domain likho, jaise reddit.com. Subdomains bhi block honge. VPN blocker ON ho to har app aur browser mein, aur keyboard mein typed URL par bhi.", 12f, Pal.DIM)
+        val wf = field(w, "reddit.com")
+        btn(w, "Website block karo") {
+            if (Store.addSite(this, wf.text.toString())) show(T_BLOCK) else toast("Sahi domain likho, jaise reddit.com")
+        }
+        listCard(
+            col, "Tumhari blocked websites", Store.sites(this), hrs,
+            { d -> Store.requestRemoveSite(this, d) }, { d -> Store.cancelRemoveSite(this, d) }
+        )
+
+        // ---- words only for Instagram
+        val ig = card(col)
+        tv(ig, "Sirf Instagram ke liye", 16f, Pal.TXT, true)
+        tv(ig, "Ye words sirf Instagram app ke search mein block honge, baaki apps mein nahi. Poora word match hota hai.", 12f, Pal.DIM)
+        val igf = field(ig, "jaise model")
+        btn(ig, "Instagram ke liye block karo") {
+            if (Store.addIgWord(this, igf.text.toString())) show(T_BLOCK) else toast("Kuch likho")
+        }
+        listCard(
+            col, "Instagram par blocked words", Store.igItems(this), hrs,
+            { x -> Store.requestRemoveIg(this, x) }, { x -> Store.cancelRemoveIg(this, x) }
+        )
+
+        val n = card(col)
+        tv(n, "Kya kya block hota hai", 16f, Pal.TXT, true)
+        tv(n, "• Search / Go / single-line Enter par typed text aur URL check hota hai.", 13f, Pal.DIM)
+        tv(n, "• Keyboard ke Paste button se paste kiya text bhi check hota hai.", 13f, Pal.DIM)
+        tv(n, "• Chrome / YouTube ke incognito tab mein Sankalp keyboard band rehta hai.", 13f, Pal.DIM)
+        tv(n, "• Websites har app mein tabhi block hongi jab Mode tab mein Website blocker (VPN) ON ho.", 13f, Pal.WARN)
+
+        val t = card(col)
+        tv(t, "Test karo", 16f, Pal.TXT, true)
+        tv(t, "Kuch type karo ya URL likho, dekho block hota hai ya nahi.", 13f, Pal.DIM)
+        val tf = field(t, "Text ya URL...")
+        val res = tv(t, "", 15f, Pal.TXT, true)
+        btn(t, "Check karo", false) {
+            val s = tf.text.toString()
+            if (s.trim().isEmpty()) {
+                res.text = ""
+            } else if (Blocklist.isBlocked(s, Store.customWords(this), Store.customSites(this))) {
+                res.text = "BLOCKED"
+                res.setTextColor(Pal.WARN)
+            } else {
+                res.text = "Allowed"
+                res.setTextColor(Pal.GOOD)
+            }
+        }
+    }
+
+    /** A card listing custom items; removal waits for the level's delay, and can be cancelled. */
+    private fun listCard(
+        col: LinearLayout,
+        title: String,
+        items: List<Store.Kw>,
+        hrs: Long,
+        remove: (String) -> Unit,
+        cancel: (String) -> Unit
+    ) {
         val fmt = SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault())
-        val kws = Store.keywords(this)
         val lc = card(col)
-        tv(lc, "Tumhare custom keywords", 16f, Pal.TXT, true)
-        if (kws.isEmpty()) tv(lc, "Abhi koi nahi.", 14f, Pal.DIM)
-        for (k in kws) {
+        tv(lc, title, 16f, Pal.TXT, true)
+        if (items.isEmpty()) tv(lc, "Abhi koi nahi.", 14f, Pal.DIM)
+        for (k in items) {
             val pending = k.removeAt != 0L
             val row = LinearLayout(this)
             row.orientation = LinearLayout.HORIZONTAL
@@ -680,42 +770,17 @@ class MainActivity : Activity() {
             b.setPadding(dp(10), dp(10), dp(10), dp(10))
             b.setOnClickListener {
                 if (pending) {
-                    Store.cancelRemove(this, k.word)
+                    cancel(k.word)
                     show(T_BLOCK)
                 } else {
                     confirm("\"${k.word}\" $hrs ghante baad hatega. Urge ke waqt hatana mushkil rahe, isliye ye delay hai. Pakka?") {
-                        Store.requestRemove(this, k.word)
+                        remove(k.word)
                         show(T_BLOCK)
                     }
                 }
             }
             row.addView(b)
             lc.addView(row, LinearLayout.LayoutParams(-1, -2))
-        }
-
-        val n = card(col)
-        tv(n, "Kya kya block hota hai", 16f, Pal.TXT, true)
-        tv(n, "• Search / Go / single-line Enter par typed text check hota hai.", 13f, Pal.DIM)
-        tv(n, "• Keyboard ke Paste button se paste kiya text bhi check hota hai.", 13f, Pal.DIM)
-        tv(n, "• Chrome / YouTube ke incognito tab mein Sankalp keyboard band rehta hai.", 13f, Pal.DIM)
-        tv(n, "• Website blocking (VPN/DNS) abhi nahi hai, agla phase.", 13f, Pal.WARN)
-
-        val t = card(col)
-        tv(t, "Test karo", 16f, Pal.TXT, true)
-        tv(t, "Kuch type karo, dekho block hota hai ya nahi.", 13f, Pal.DIM)
-        val tf = field(t, "Text...")
-        val res = tv(t, "", 15f, Pal.TXT, true)
-        btn(t, "Check karo", false) {
-            val s = tf.text.toString()
-            if (s.trim().isEmpty()) {
-                res.text = ""
-            } else if (Blocklist.isBlocked(s, Store.customWords(this))) {
-                res.text = "BLOCKED"
-                res.setTextColor(Pal.WARN)
-            } else {
-                res.text = "Allowed"
-                res.setTextColor(Pal.GOOD)
-            }
         }
     }
 
@@ -738,6 +803,7 @@ class MainActivity : Activity() {
             }
         }
         levelCards(col)
+        protectionCard(col)
 
         val u = card(col)
         tv(u, "Usage alerts", 17f, Pal.TXT, true)
@@ -815,6 +881,8 @@ class MainActivity : Activity() {
             tv(c, "Wapas dekhne ke liye: partner koi bhi text field mein Sankalp keyboard se password type kare. App 10 min khula rahega.", 12f, Pal.DIM)
         }
 
+        protectionCard(col)
+
         val x = card(col)
         tv(x, "Spare mode se bahar", 17f, Pal.TXT, true)
         tv(x, "Password set hai to wahi chahiye.", 13f, Pal.DIM)
@@ -874,6 +942,154 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+
+    // ================================================================== PROTECTION
+
+    private fun ensureVpn() {
+        try {
+            if (Store.vpnWanted(this) && !DnsVpnService.running && VpnService.prepare(this) == null) {
+                startService(Intent(this, DnsVpnService::class.java))
+            }
+        } catch (e: Exception) { }
+    }
+
+    private fun startVpnFlow() {
+        val i = VpnService.prepare(this)
+        if (i != null) startActivityForResult(i, 21) else startVpnService()
+    }
+
+    private fun startVpnService() {
+        Store.setVpnWanted(this, true)
+        startService(Intent(this, DnsVpnService::class.java))
+        content.postDelayed({ show(tab) }, 600)
+    }
+
+    private fun stopVpnService() {
+        Store.setVpnWanted(this, false)
+        val i = Intent(this, DnsVpnService::class.java)
+        i.action = DnsVpnService.ACTION_STOP
+        startService(i)
+        content.postDelayed({ show(tab) }, 600)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 21 && resultCode == RESULT_OK) startVpnService() else show(tab)
+    }
+
+    private fun adminComponent(): ComponentName = ComponentName(this, AdminReceiver::class.java)
+
+    private fun adminActive(): Boolean {
+        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        return dpm.isAdminActive(adminComponent())
+    }
+
+    private fun guardEnabled(): Boolean {
+        val s = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+        return s.contains("$packageName/")
+    }
+
+    private fun privateDnsStrict(): Boolean =
+        try { Settings.Global.getString(contentResolver, "private_dns_mode") == "hostname" } catch (e: Exception) { false }
+
+    private fun canTurnOff(): Boolean = !Store.armed(this) || Store.guardOpen(this)
+
+    private fun protectionCard(col: LinearLayout) {
+        val c = card(col)
+        tv(c, "Protection", 17f, Pal.TXT, true)
+        tv(c, "Website blocker (VPN), uninstall roak aur settings guard.", 13f, Pal.DIM)
+
+        // 1) website blocker
+        val vpnOn = DnsVpnService.running
+        tv(c, (if (vpnOn) "✓ " else "✗ ") + "Website blocker (VPN)", 14f, if (vpnOn) Pal.GOOD else Pal.WARN)
+        if (!vpnOn) {
+            btn(c, "Website blocker ON karo") { startVpnFlow() }
+        } else if (canTurnOff()) {
+            btn(c, "Website blocker band karo", false) { stopVpnService() }
+        }
+        if (Store.siteBlocked(this) > 0) tv(c, "Ab tak ${Store.siteBlocked(this)} site requests block hue.", 12f, Pal.DIM)
+        if (privateDnsStrict()) {
+            tv(c, "Warning: Private DNS 'hostname' par hai, isse blocker bypass ho sakta hai. Settings mein Private DNS ko Off ya Automatic karo.", 12f, Pal.WARN)
+        }
+
+        // 2) device admin
+        val adm = adminActive()
+        tv(c, (if (adm) "✓ " else "✗ ") + "Device admin (uninstall roke)", 14f, if (adm) Pal.GOOD else Pal.WARN)
+        if (!adm) {
+            btn(c, "Device admin ON karo") {
+                val i = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                i.putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent())
+                i.putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Sankalp ko uninstall hone se bachane ke liye.")
+                startActivity(i)
+            }
+        }
+
+        // 3) guard (accessibility)
+        val acc = guardEnabled()
+        tv(c, (if (acc) "✓ " else "✗ ") + "Guard (Accessibility)", 14f, if (acc) Pal.GOOD else Pal.WARN)
+        if (!acc) {
+            btn(c, "Guard ON karo (Sankalp Guard chuno)") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            tv(c, "Android 13+ par sideload app ke liye option grey ho to: Settings, Apps, Sankalp, teen dot menu, Allow restricted settings. Ye Protection ARM karne se PEHLE karo.", 12f, Pal.DIM)
+        }
+        btn(c, "Battery restriction hatao", false) {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+
+        // 4) arm / disarm
+        val hrs = Store.removeDelay(this) / 3600000L
+        val armed = Store.armed(this)
+        tv(c, (if (armed) "✓ " else "✗ ") + "Protection armed", 14f, if (armed) Pal.GOOD else Pal.WARN)
+        if (!armed) {
+            btn(c, "Protection ARM karo") {
+                if (!adm || !acc) {
+                    toast("Pehle Device admin aur Guard ON karo")
+                } else {
+                    confirm("ARM hone ke baad uninstall, Sankalp ko settings se band karna aur keyboard badalna $hrs ghante ke wait ke baad hi milega. Pakka?") {
+                        Store.setArmed(this, true)
+                        show(T_MODE)
+                    }
+                }
+            }
+        } else {
+            val open = Store.guardOpen(this)
+            val at = Store.offAt(this)
+            if (open) {
+                val left = (at + Store.WINDOW - System.currentTimeMillis()) / 60000L
+                tv(c, "Window khula hai: $left min bache.", 14f, Pal.WARN, true)
+                btn(c, "Protection OFF karo", false) {
+                    Store.setArmed(this, false)
+                    Store.cancelOff(this)
+                    show(T_MODE)
+                }
+            } else if (at != 0L) {
+                val fmt = SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault())
+                tv(c, "Window khulega: " + fmt.format(Date(at)), 14f, Pal.WARN, true)
+                btn(c, "Request cancel karo", false) {
+                    Store.cancelOff(this)
+                    show(T_MODE)
+                }
+            } else {
+                btn(c, "Protection band karne ki request", false) { requestOff() }
+            }
+        }
+    }
+
+    private fun requestOff() {
+        if (Store.mode(this) == "spare" && Store.hasPass(this)) {
+            askPass("Partner password daalo") {
+                Store.requestOff(this, 0L)
+                show(T_MODE)
+            }
+        } else {
+            val hrs = Store.removeDelay(this) / 3600000L
+            confirm("$hrs ghante baad 30 min ka window khulega, tabhi protection OFF ho payegi. Request karein?") {
+                Store.requestOff(this, Store.removeDelay(this))
+                show(T_MODE)
+            }
+        }
     }
 
     // ================================================================== helpers

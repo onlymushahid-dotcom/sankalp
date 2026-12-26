@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewFocused"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/guard_desc"
+    android:notificationTimeout="250"
+    android:packageNames="com.android.settings,com.miui.securitycenter,com.google.android.packageinstaller,com.android.packageinstaller,com.miui.packageinstaller,com.samsung.android.packageinstaller,com.instagram.android,com.facebook.katana,com.snapchat.android,com.twitter.android,com.reddit.frontpage,com.pinterest,in.mohalla.sharechat,com.google.android.youtube,com.netflix.mediaclient,in.startv.hotstar,com.amazon.avod.thirdpartyclient,com.android.chrome,org.mozilla.firefox,com.brave.browser,com.microsoft.emmx,com.sec.android.app.sbrowser,com.mi.globalbrowser" />

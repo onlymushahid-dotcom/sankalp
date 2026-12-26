@@ -23,9 +23,11 @@ object Store {
 
     // ---------- custom keywords (adding is instant, removing waits 24h) ----------
 
-    fun keywords(c: Context): List<Kw> {
+    fun keywords(c: Context): List<Kw> = loadKw(c, "kw")
+
+    private fun loadKw(c: Context, key: String): List<Kw> {
         val now = System.currentTimeMillis()
-        val arr = try { JSONArray(p(c).getString("kw", "[]")) } catch (e: Exception) { JSONArray() }
+        val arr = try { JSONArray(p(c).getString(key, "[]")) } catch (e: Exception) { JSONArray() }
         val keep = JSONArray()
         val out = ArrayList<Kw>()
         var dirty = false
@@ -39,15 +41,79 @@ object Store {
             keep.put(o)
             out.add(Kw(o.optString("w"), r))
         }
-        if (dirty) p(c).edit().putString("kw", keep.toString()).apply()
+        if (dirty) p(c).edit().putString(key, keep.toString()).apply()
         return out
     }
 
-    private fun saveKw(c: Context, list: List<Kw>) {
+    private fun saveKw(c: Context, list: List<Kw>, key: String = "kw") {
         val arr = JSONArray()
         for (k in list) arr.put(JSONObject().put("w", k.word).put("r", k.removeAt))
-        p(c).edit().putString("kw", arr.toString()).apply()
+        p(c).edit().putString(key, arr.toString()).apply()
     }
+
+    // ---------- custom websites (domains) ----------
+
+    fun sites(c: Context): List<Kw> = loadKw(c, "sites")
+
+    fun customSites(c: Context): List<String> =
+        try { sites(c).map { it.word }.filter { it.isNotEmpty() } } catch (e: Exception) { emptyList() }
+
+    fun addSite(c: Context, raw: String): Boolean {
+        val w = Blocklist.normalizeSite(raw)
+        if (w.isEmpty()) return false
+        val list = sites(c).toMutableList()
+        val idx = list.indexOfFirst { it.word == w }
+        if (idx >= 0) list[idx] = Kw(w, 0L) else list.add(Kw(w, 0L))
+        saveKw(c, list, "sites")
+        return true
+    }
+
+    fun requestRemoveSite(c: Context, w: String) {
+        val at = System.currentTimeMillis() + removeDelay(c)
+        saveKw(c, sites(c).map { if (it.word == w && it.removeAt == 0L) Kw(w, at) else it }, "sites")
+    }
+
+    fun cancelRemoveSite(c: Context, w: String) {
+        saveKw(c, sites(c).map { if (it.word == w) Kw(w, 0L) else it }, "sites")
+    }
+
+    // ---------- words blocked only inside Instagram ----------
+
+    private fun igLoad(c: Context): List<Kw> {
+        if (!p(c).contains("igw")) {
+            val seed = listOf("model", "models", "modeling", "modelling").map { Kw(it, 0L) }
+            saveKw(c, seed, "igw")
+        }
+        return loadKw(c, "igw")
+    }
+
+    fun igItems(c: Context): List<Kw> = igLoad(c)
+
+    fun igWords(c: Context): List<String> = igLoad(c).map { it.word }.filter { it.isNotEmpty() }
+
+    fun addIgWord(c: Context, raw: String): Boolean {
+        val w = Blocklist.normalize(raw)
+        if (w.isEmpty()) return false
+        val list = igLoad(c).toMutableList()
+        val idx = list.indexOfFirst { it.word == w }
+        if (idx >= 0) list[idx] = Kw(w, 0L) else list.add(Kw(w, 0L))
+        saveKw(c, list, "igw")
+        return true
+    }
+
+    fun requestRemoveIg(c: Context, w: String) {
+        val at = System.currentTimeMillis() + removeDelay(c)
+        saveKw(c, igLoad(c).map { if (it.word == w && it.removeAt == 0L) Kw(w, at) else it }, "igw")
+    }
+
+    fun cancelRemoveIg(c: Context, w: String) {
+        saveKw(c, igLoad(c).map { if (it.word == w) Kw(w, 0L) else it }, "igw")
+    }
+
+    // ---------- keyboard size ----------
+
+    fun keyH(c: Context): Int = p(c).getInt("kh", 52)
+    fun setKeyH(c: Context, v: Int) { p(c).edit().putInt("kh", v).apply() }
 
     fun customWords(c: Context): List<String> =
         try { keywords(c).map { it.word }.filter { it.isNotEmpty() } } catch (e: Exception) { emptyList() }
@@ -352,4 +418,36 @@ object Store {
     fun setUsageNotified(c: Context, day: String, pkg: String, v: Int) { p(c).edit().putInt("un:$day:$pkg", v).apply() }
     fun lastCheck(c: Context): Long = p(c).getLong("lc", 0L)
     fun setLastCheck(c: Context, v: Long) { p(c).edit().putLong("lc", v).apply() }
+
+    // ---------- protection (website blocker, uninstall guard) ----------
+
+    fun vpnWanted(c: Context): Boolean = p(c).getBoolean("vpnw", false)
+    fun setVpnWanted(c: Context, v: Boolean) { p(c).edit().putBoolean("vpnw", v).apply() }
+
+    fun siteBlocked(c: Context): Int = p(c).getInt("sblk", 0)
+    fun incSiteBlocked(c: Context) { p(c).edit().putInt("sblk", siteBlocked(c) + 1).apply() }
+
+    fun armed(c: Context): Boolean = p(c).getBoolean("armed", false)
+    fun setArmed(c: Context, v: Boolean) { p(c).edit().putBoolean("armed", v).apply() }
+
+    fun offAt(c: Context): Long = p(c).getLong("offat", 0L)
+    fun requestOff(c: Context, delayMs: Long) {
+        p(c).edit().putLong("offat", System.currentTimeMillis() + delayMs).apply()
+    }
+    fun cancelOff(c: Context) { p(c).edit().putLong("offat", 0L).apply() }
+
+    const val WINDOW = 30L * 60L * 1000L
+
+    /** The 30-minute window in which protection may be switched off, after the wait is over. */
+    fun guardOpen(c: Context): Boolean {
+        val a = offAt(c)
+        if (a == 0L) return false
+        val now = System.currentTimeMillis()
+        if (now < a) return false
+        if (now >= a + WINDOW) {
+            cancelOff(c)
+            return false
+        }
+        return true
+    }
 }
