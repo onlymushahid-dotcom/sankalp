@@ -788,7 +788,7 @@ class MainActivity : Activity() {
 
     private fun modeMain(col: LinearLayout) {
         tv(col, "Mode", 28f, Pal.TXT, true)
-        tv(col, "Level aur usage alerts.", 13f, Pal.DIM)
+        tv(col, "Level aur usage alerts.  (${Edition.NAME} edition)", 13f, Pal.DIM)
         spacer(col)
 
         val at = Store.downgradeAt(this)
@@ -980,27 +980,21 @@ class MainActivity : Activity() {
         if (requestCode == 21 && resultCode == RESULT_OK) startVpnService() else show(tab)
     }
 
-    private fun adminComponent(): ComponentName = ComponentName(this, AdminReceiver::class.java)
-
-    private fun adminActive(): Boolean {
-        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
-        return dpm.isAdminActive(adminComponent())
-    }
-
-    private fun guardEnabled(): Boolean {
-        val s = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
-        return s.contains("$packageName/")
-    }
-
     private fun privateDnsStrict(): Boolean =
         try { Settings.Global.getString(contentResolver, "private_dns_mode") == "hostname" } catch (e: Exception) { false }
 
     private fun canTurnOff(): Boolean = !Store.armed(this) || Store.guardOpen(this)
 
     private fun protectionCard(col: LinearLayout) {
+        val full = Edition.FULL
         val c = card(col)
-        tv(c, "Protection", 17f, Pal.TXT, true)
-        tv(c, "Website blocker (VPN), uninstall roak aur settings guard.", 13f, Pal.DIM)
+        tv(c, if (full) "Protection" else "Protection (Lite)", 17f, Pal.TXT, true)
+        tv(
+            c,
+            if (full) "Website blocker (VPN), uninstall roak aur settings guard."
+            else "Website blocker (VPN). Lite edition mein Accessibility aur Device admin nahi hain, isliye Play Protect install nahi rokta. Uninstall protection aur keyboard-lock isme nahi hai.",
+            13f, Pal.DIM
+        )
 
         // 1) website blocker
         val vpnOn = DnsVpnService.running
@@ -1014,40 +1008,46 @@ class MainActivity : Activity() {
         if (privateDnsStrict()) {
             tv(c, "Warning: Private DNS 'hostname' par hai, isse blocker bypass ho sakta hai. Settings mein Private DNS ko Off ya Automatic karo.", 12f, Pal.WARN)
         }
-
-        // 2) device admin
-        val adm = adminActive()
-        tv(c, (if (adm) "✓ " else "✗ ") + "Device admin (uninstall roke)", 14f, if (adm) Pal.GOOD else Pal.WARN)
-        if (!adm) {
-            btn(c, "Device admin ON karo") {
-                val i = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
-                i.putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent())
-                i.putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Sankalp ko uninstall hone se bachane ke liye.")
-                startActivity(i)
-            }
-        }
-
-        // 3) guard (accessibility)
-        val acc = guardEnabled()
-        tv(c, (if (acc) "✓ " else "✗ ") + "Guard (Accessibility)", 14f, if (acc) Pal.GOOD else Pal.WARN)
-        if (!acc) {
-            btn(c, "Guard ON karo (Sankalp Guard chuno)") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            tv(c, "Android 13+ par sideload app ke liye option grey ho to: Settings, Apps, Sankalp, teen dot menu, Allow restricted settings. Ye Protection ARM karne se PEHLE karo.", 12f, Pal.DIM)
-        }
         btn(c, "Battery restriction hatao", false) {
             startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
 
-        // 4) arm / disarm
+        // 2) device admin + guard: full edition only
+        var adm = true
+        var acc = true
+        if (full) {
+            adm = Edition.adminActive(this)
+            tv(c, (if (adm) "✓ " else "✗ ") + "Device admin (uninstall roke)", 14f, if (adm) Pal.GOOD else Pal.WARN)
+            if (!adm) {
+                btn(c, "Device admin ON karo") {
+                    val i = Edition.adminIntent(this)
+                    if (i != null) startActivity(i)
+                }
+            }
+            acc = Edition.guardEnabled(this)
+            tv(c, (if (acc) "✓ " else "✗ ") + "Guard (Accessibility)", 14f, if (acc) Pal.GOOD else Pal.WARN)
+            if (!acc) {
+                btn(c, "Guard ON karo (Sankalp Guard chuno)") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                tv(c, "Android 13+ par sideload app ke liye option grey ho to: Settings, Apps, Sankalp, teen dot menu, Allow restricted settings. Ye Protection ARM karne se PEHLE karo.", 12f, Pal.DIM)
+            }
+        }
+
+        // 3) lock / arm
         val hrs = Store.removeDelay(this) / 3600000L
         val armed = Store.armed(this)
-        tv(c, (if (armed) "✓ " else "✗ ") + "Protection armed", 14f, if (armed) Pal.GOOD else Pal.WARN)
+        val lockName = if (full) "Protection armed" else "Blocker lock"
+        tv(c, (if (armed) "✓ " else "✗ ") + lockName, 14f, if (armed) Pal.GOOD else Pal.WARN)
         if (!armed) {
-            btn(c, "Protection ARM karo") {
+            btn(c, if (full) "Protection ARM karo" else "Blocker LOCK karo") {
                 if (!adm || !acc) {
                     toast("Pehle Device admin aur Guard ON karo")
                 } else {
-                    confirm("ARM hone ke baad uninstall, Sankalp ko settings se band karna aur keyboard badalna $hrs ghante ke wait ke baad hi milega. Pakka?") {
+                    val msg = if (full) {
+                        "ARM hone ke baad uninstall, Sankalp ko settings se band karna aur keyboard badalna $hrs ghante ke wait ke baad hi milega. Pakka?"
+                    } else {
+                        "LOCK ke baad app se Website blocker band karna $hrs ghante ke wait ke baad hi milega. Android ki VPN settings se band karna ab bhi possible hai, ye sirf app ke andar ka friction hai. Pakka?"
+                    }
+                    confirm(msg) {
                         Store.setArmed(this, true)
                         show(T_MODE)
                     }
@@ -1059,7 +1059,7 @@ class MainActivity : Activity() {
             if (open) {
                 val left = (at + Store.WINDOW - System.currentTimeMillis()) / 60000L
                 tv(c, "Window khula hai: $left min bache.", 14f, Pal.WARN, true)
-                btn(c, "Protection OFF karo", false) {
+                btn(c, if (full) "Protection OFF karo" else "Lock OFF karo", false) {
                     Store.setArmed(this, false)
                     Store.cancelOff(this)
                     show(T_MODE)
@@ -1072,7 +1072,7 @@ class MainActivity : Activity() {
                     show(T_MODE)
                 }
             } else {
-                btn(c, "Protection band karne ki request", false) { requestOff() }
+                btn(c, if (full) "Protection band karne ki request" else "Lock hatane ki request", false) { requestOff() }
             }
         }
     }

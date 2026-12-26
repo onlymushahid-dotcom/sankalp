@@ -6,27 +6,42 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  lite:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-
       - name: Accept Android licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
-
-      - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
-
+      - name: Build LITE debug APK
+        run: gradle --no-daemon assembleLiteDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: Sankalp-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: Sankalp-LITE-apk
+          path: app/build/outputs/apk/lite/debug/*.apk
+
+  full:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Accept Android licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - name: Build FULL debug APK
+        run: gradle --no-daemon assembleFullDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sankalp-FULL-apk
+          path: app/build/outputs/apk/full/debug/*.apk

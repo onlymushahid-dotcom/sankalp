@@ -11,8 +11,22 @@ android {
         applicationId = "com.maker.sankalp"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 3
+        versionName = "0.3.0"
+    }
+
+    flavorDimensions += "edition"
+    productFlavors {
+        // lite: no Accessibility service, no Device admin (Google Play Protect does not block it)
+        create("lite") {
+            dimension = "edition"
+            versionNameSuffix = "-lite"
+        }
+        // full: adds Guard (Accessibility) + Device admin for uninstall/settings protection
+        create("full") {
+            dimension = "edition"
+            versionNameSuffix = "-full"
+        }
     }
 
     // Fixed debug keystore: every build has the same signature, so new APKs

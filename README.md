@@ -2,11 +2,13 @@
 
 Android keyboard + habit/urge toolkit + website blocker.
 
-Build: push to `main`, GitHub Actions builds the debug APK (Actions tab, artifact `Sankalp-debug-apk`).
-Signing uses the bundled `app/debug.keystore`, so every new APK installs over the old one and keeps data.
+Two editions (same app id and signature, so one installs over the other):
+- LITE: keyboard, website blocker (VPN DNS filter), habits, journal, usage alerts. No Accessibility
+  service and no Device admin, so Google Play Protect does not block the install.
+- FULL: LITE + Guard (Accessibility) and Device admin for uninstall / settings protection.
 
-Permissions: INTERNET is used only by the DNS filter, to forward allowed DNS lookups to
-Cloudflare Family (1.1.1.3), then 1.0.0.3, then 8.8.8.8. Nothing else leaves the phone.
+Build: push to `main`; GitHub Actions builds both. Artifacts: `Sankalp-LITE-apk`, `Sankalp-FULL-apk`.
+Signing uses the bundled `app/debug.keystore`.
 
-Setup order: keyboard enable + default, then Mode tab: Website blocker, Device admin,
-Allow restricted settings (Android 13+), Guard (Accessibility), and last Protection ARM.
+INTERNET is used only by the DNS filter, to forward allowed lookups to Cloudflare Family (1.1.1.3),
+then 1.0.0.3, then 8.8.8.8.
