@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
-import android.net.VpnService
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
@@ -105,7 +104,7 @@ class KeyboardService : InputMethodService() {
         urgeReason = -1
         sosView?.visibility = if (isSpare()) View.GONE else View.VISIBLE
         render()
-        ensureVpn()
+        ensureDns()
         showDefaultStatus()
         maybeCheckUsage()
     }
@@ -578,25 +577,27 @@ class KeyboardService : InputMethodService() {
         s.setTextColor(Pal.DIM)
     }
 
-    /** Keeps the website blocker alive: restarts it whenever the keyboard opens. */
-    private fun ensureVpn() {
+    /** Re-applies Private DNS if it was changed (only possible after the adb grant, full edition). */
+    private fun ensureDns() {
         try {
-            if (Store.vpnWanted(this) && !DnsVpnService.running && VpnService.prepare(this) == null) {
-                startService(Intent(this, DnsVpnService::class.java))
+            if (Store.dnsWanted(this) && PrivateDns.canWrite(this)) {
+                val h = Store.dnsHost(this)
+                if (!PrivateDns.isActive(this, h)) PrivateDns.apply(this, h)
             }
         } catch (e: Exception) { }
     }
 
-    private fun vpnWarn(): Boolean = Store.vpnWanted(this) && !DnsVpnService.running
+    private fun dnsWarn(): Boolean =
+        try { Store.dnsWanted(this) && !PrivateDns.isActive(this, Store.dnsHost(this)) } catch (e: Exception) { false }
 
     private fun statusLines(): String {
         if (Store.mode(this) == "spare") {
-            return if (vpnWarn()) "SANKALP  •  spare device protected\nWebsite blocker band hai: Mode tab se ON karo"
+            return if (dnsWarn()) "SANKALP  •  spare device protected\nPrivate DNS band hai: Mode tab dekho"
             else "SANKALP  •  spare device protected"
         }
         val l1 = "SANKALP  •  ${Store.streakDays(this)} din clean"
         val l2 = when {
-            vpnWarn() -> "Website blocker band hai: Mode tab se ON karo"
+            dnsWarn() -> "Private DNS band hai: Mode tab dekho"
             Store.needMorning(this) -> "Subah ka journal baaki: aaj ke targets likho"
             Store.needEvening(this) -> "Sham ka journal baaki: aaj kya achieve kiya?"
             else -> {

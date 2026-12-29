@@ -9,7 +9,6 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.CountDownTimer
@@ -69,7 +68,7 @@ class MainActivity : Activity() {
 
         setContentView(root)
         if (Store.mode(this) == "main" && Store.level(this) > 0) Usage.schedule(this)
-        ensureVpn()
+        ensureDns()
         show(tab)
     }
 
@@ -689,7 +688,7 @@ class MainActivity : Activity() {
         // ---- websites
         val w = card(col)
         tv(w, "Website block", 16f, Pal.TXT, true)
-        tv(w, "Domain likho, jaise reddit.com. Subdomains bhi block honge. VPN blocker ON ho to har app aur browser mein, aur keyboard mein typed URL par bhi.", 12f, Pal.DIM)
+        tv(w, "Domain likho, jaise reddit.com. Subdomains bhi block honge. Keyboard mein typed URL par check hota hai. Poore phone mein block ke liye Mode tab se list copy karke NextDNS denylist mein daalo.", 12f, Pal.DIM)
         val wf = field(w, "reddit.com")
         btn(w, "Website block karo") {
             if (Store.addSite(this, wf.text.toString())) show(T_BLOCK) else toast("Sahi domain likho, jaise reddit.com")
@@ -717,7 +716,7 @@ class MainActivity : Activity() {
         tv(n, "• Search / Go / single-line Enter par typed text aur URL check hota hai.", 13f, Pal.DIM)
         tv(n, "• Keyboard ke Paste button se paste kiya text bhi check hota hai.", 13f, Pal.DIM)
         tv(n, "• Chrome / YouTube ke incognito tab mein Sankalp keyboard band rehta hai.", 13f, Pal.DIM)
-        tv(n, "• Websites har app mein tabhi block hongi jab Mode tab mein Website blocker (VPN) ON ho.", 13f, Pal.WARN)
+        tv(n, "• Poore phone ki websites Private DNS se block hoti hain (Mode tab). Custom websites sirf keyboard mein typed URL par check hoti hain, jab tak NextDNS jaisa apna hostname use na karo.", 13f, Pal.WARN)
 
         val t = card(col)
         tv(t, "Test karo", 16f, Pal.TXT, true)
@@ -947,43 +946,14 @@ class MainActivity : Activity() {
 
     // ================================================================== PROTECTION
 
-    private fun ensureVpn() {
+    private fun ensureDns() {
         try {
-            if (Store.vpnWanted(this) && !DnsVpnService.running && VpnService.prepare(this) == null) {
-                startService(Intent(this, DnsVpnService::class.java))
+            if (Store.dnsWanted(this) && PrivateDns.canWrite(this)) {
+                val h = Store.dnsHost(this)
+                if (!PrivateDns.isActive(this, h)) PrivateDns.apply(this, h)
             }
         } catch (e: Exception) { }
     }
-
-    private fun startVpnFlow() {
-        val i = VpnService.prepare(this)
-        if (i != null) startActivityForResult(i, 21) else startVpnService()
-    }
-
-    private fun startVpnService() {
-        Store.setVpnWanted(this, true)
-        startService(Intent(this, DnsVpnService::class.java))
-        content.postDelayed({ show(tab) }, 600)
-    }
-
-    private fun stopVpnService() {
-        Store.setVpnWanted(this, false)
-        val i = Intent(this, DnsVpnService::class.java)
-        i.action = DnsVpnService.ACTION_STOP
-        startService(i)
-        content.postDelayed({ show(tab) }, 600)
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 21 && resultCode == RESULT_OK) startVpnService() else show(tab)
-    }
-
-    private fun privateDnsStrict(): Boolean =
-        try { Settings.Global.getString(contentResolver, "private_dns_mode") == "hostname" } catch (e: Exception) { false }
-
-    private fun canTurnOff(): Boolean = !Store.armed(this) || Store.guardOpen(this)
 
     private fun protectionCard(col: LinearLayout) {
         val full = Edition.FULL
@@ -991,63 +961,109 @@ class MainActivity : Activity() {
         tv(c, if (full) "Protection" else "Protection (Lite)", 17f, Pal.TXT, true)
         tv(
             c,
-            if (full) "Website blocker (VPN), uninstall roak aur settings guard."
-            else "Website blocker (VPN). Lite edition mein Accessibility aur Device admin nahi hain, isliye Play Protect install nahi rokta. Uninstall protection aur keyboard-lock isme nahi hai.",
+            if (full) "Website blocker (Private DNS), uninstall roak aur settings guard."
+            else "Website blocker (Private DNS). Lite edition mein Accessibility aur Device admin nahi hain, isliye Play Protect install nahi rokta. Uninstall protection aur keyboard-lock isme nahi hai.",
             13f, Pal.DIM
         )
 
-        // 1) website blocker
-        val vpnOn = DnsVpnService.running
-        tv(c, (if (vpnOn) "✓ " else "✗ ") + "Website blocker (VPN)", 14f, if (vpnOn) Pal.GOOD else Pal.WARN)
-        if (!vpnOn) {
-            btn(c, "Website blocker ON karo") { startVpnFlow() }
-        } else if (canTurnOff()) {
-            btn(c, "Website blocker band karo", false) { stopVpnService() }
+        // ---- 1) website blocker through Private DNS
+        val host = Store.dnsHost(this)
+        val active = PrivateDns.isActive(this, host)
+        tv(c, (if (active) "✓ " else "✗ ") + "Website blocker (Private DNS)", 14f, if (active) Pal.GOOD else Pal.WARN)
+        tv(c, "Abhi phone mein: " + PrivateDns.describe(this), 12f, Pal.DIM)
+        tv(c, "Provider: $host", 13f, Pal.TXT, true)
+        for ((name, h) in PrivateDns.PRESETS) {
+            btn(c, name, host != h) {
+                Store.setDnsHost(this, h)
+                Store.setDnsWanted(this, true)
+                show(T_MODE)
+            }
         }
-        if (Store.siteBlocked(this) > 0) tv(c, "Ab tak ${Store.siteBlocked(this)} site requests block hue.", 12f, Pal.DIM)
-        if (privateDnsStrict()) {
-            tv(c, "Warning: Private DNS 'hostname' par hai, isse blocker bypass ho sakta hai. Settings mein Private DNS ko Off ya Automatic karo.", 12f, Pal.WARN)
-        }
-        btn(c, "Battery restriction hatao", false) {
-            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        val hf = field(c, "Apna hostname (jaise NextDNS ka xxxx.dns.nextdns.io)")
+        btn(c, "Ye hostname save karo", false) {
+            val h = PrivateDns.clean(hf.text.toString())
+            if (h.isEmpty()) {
+                toast("Sahi hostname likho")
+            } else {
+                Store.setDnsHost(this, h)
+                Store.setDnsWanted(this, true)
+                show(T_MODE)
+            }
         }
 
-        // 2) device admin + guard: full edition only
-        var adm = true
-        var acc = true
-        if (full) {
-            adm = Edition.adminActive(this)
-            tv(c, (if (adm) "✓ " else "✗ ") + "Device admin (uninstall roke)", 14f, if (adm) Pal.GOOD else Pal.WARN)
-            if (!adm) {
-                btn(c, "Device admin ON karo") {
-                    val i = Edition.adminIntent(this)
-                    if (i != null) startActivity(i)
+        if (PrivateDns.canWrite(this)) {
+            btn(c, "Private DNS abhi set karo") {
+                Store.setDnsWanted(this, true)
+                toast(if (PrivateDns.apply(this, host)) "Set ho gaya" else "Set nahi hua")
+                show(T_MODE)
+            }
+            tv(c, "Auto-fix ON: keyboard ya app khulne par Private DNS badla mila to wapas set ho jayega.", 12f, Pal.GOOD)
+        } else {
+            btn(c, "1) Hostname copy karo") {
+                PrivateDns.copy(this, "hostname", host)
+                Store.setDnsWanted(this, true)
+                toast("Copy ho gaya")
+            }
+            btn(c, "2) Network settings kholo", false) {
+                startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+            }
+            tv(
+                c,
+                "Wahan Private DNS dhundo (MIUI: Connection & sharing, stock Android: Network & internet), 'Private DNS provider hostname' chuno, hostname paste karke Save karo.",
+                12f, Pal.DIM
+            )
+            if (full) {
+                tv(c, "Auto-fix ke liye (optional, adb se ek baar):", 12f, Pal.DIM)
+                tv(c, PrivateDns.ADB_CMD, 12f, Pal.TXT, true)
+                btn(c, "adb command copy karo", false) {
+                    PrivateDns.copy(this, "adb", PrivateDns.ADB_CMD)
+                    toast("Copy ho gaya")
                 }
             }
-            acc = Edition.guardEnabled(this)
-            tv(c, (if (acc) "✓ " else "✗ ") + "Guard (Accessibility)", 14f, if (acc) Pal.GOOD else Pal.WARN)
-            if (!acc) {
-                btn(c, "Guard ON karo (Sankalp Guard chuno)") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                tv(c, "Android 13+ par sideload app ke liye option grey ho to: Settings, Apps, Sankalp, teen dot menu, Allow restricted settings. Ye Protection ARM karne se PEHLE karo.", 12f, Pal.DIM)
+        }
+        btn(c, "Custom websites copy karo (NextDNS denylist ke liye)", false) {
+            val sites = Store.customSites(this)
+            if (sites.isEmpty()) {
+                toast("Abhi koi custom website nahi")
+            } else {
+                PrivateDns.copy(this, "sites", sites.joinToString("\n"))
+                toast("${sites.size} domains copy hue")
             }
         }
+        tv(
+            c,
+            "Dhyan do: Private DNS Off ya Automatic karne par ya Chrome mein 'Use secure DNS' kisi aur provider par karne par blocker bypass ho jata hai. Kuch networks port 853 rokte hain, internet na chale to Private DNS ko Automatic karo.",
+            12f, Pal.WARN
+        )
 
-        // 3) lock / arm
+        if (!full) return
+
+        // ---- 2) device admin + guard (full edition only)
+        val adm = Edition.adminActive(this)
+        tv(c, (if (adm) "✓ " else "✗ ") + "Device admin (uninstall roke)", 14f, if (adm) Pal.GOOD else Pal.WARN)
+        if (!adm) {
+            btn(c, "Device admin ON karo") {
+                val i = Edition.adminIntent(this)
+                if (i != null) startActivity(i)
+            }
+        }
+        val acc = Edition.guardEnabled(this)
+        tv(c, (if (acc) "✓ " else "✗ ") + "Guard (Accessibility)", 14f, if (acc) Pal.GOOD else Pal.WARN)
+        if (!acc) {
+            btn(c, "Guard ON karo (Sankalp Guard chuno)") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            tv(c, "Android 13+ par sideload app ke liye option grey ho to: Settings, Apps, Sankalp, teen dot menu, Allow restricted settings. Ye Protection ARM karne se PEHLE karo.", 12f, Pal.DIM)
+        }
+
+        // ---- 3) arm / disarm
         val hrs = Store.removeDelay(this) / 3600000L
         val armed = Store.armed(this)
-        val lockName = if (full) "Protection armed" else "Blocker lock"
-        tv(c, (if (armed) "✓ " else "✗ ") + lockName, 14f, if (armed) Pal.GOOD else Pal.WARN)
+        tv(c, (if (armed) "✓ " else "✗ ") + "Protection armed", 14f, if (armed) Pal.GOOD else Pal.WARN)
         if (!armed) {
-            btn(c, if (full) "Protection ARM karo" else "Blocker LOCK karo") {
+            btn(c, "Protection ARM karo") {
                 if (!adm || !acc) {
                     toast("Pehle Device admin aur Guard ON karo")
                 } else {
-                    val msg = if (full) {
-                        "ARM hone ke baad uninstall, Sankalp ko settings se band karna aur keyboard badalna $hrs ghante ke wait ke baad hi milega. Pakka?"
-                    } else {
-                        "LOCK ke baad app se Website blocker band karna $hrs ghante ke wait ke baad hi milega. Android ki VPN settings se band karna ab bhi possible hai, ye sirf app ke andar ka friction hai. Pakka?"
-                    }
-                    confirm(msg) {
+                    confirm("ARM hone ke baad uninstall, Sankalp ko settings se band karna, Private DNS badalna aur keyboard badalna $hrs ghante ke wait ke baad hi milega. Pakka?") {
                         Store.setArmed(this, true)
                         show(T_MODE)
                     }
@@ -1059,7 +1075,7 @@ class MainActivity : Activity() {
             if (open) {
                 val left = (at + Store.WINDOW - System.currentTimeMillis()) / 60000L
                 tv(c, "Window khula hai: $left min bache.", 14f, Pal.WARN, true)
-                btn(c, if (full) "Protection OFF karo" else "Lock OFF karo", false) {
+                btn(c, "Protection OFF karo", false) {
                     Store.setArmed(this, false)
                     Store.cancelOff(this)
                     show(T_MODE)
@@ -1072,7 +1088,7 @@ class MainActivity : Activity() {
                     show(T_MODE)
                 }
             } else {
-                btn(c, if (full) "Protection band karne ki request" else "Lock hatane ki request", false) { requestOff() }
+                btn(c, "Protection band karne ki request", false) { requestOff() }
             }
         }
     }

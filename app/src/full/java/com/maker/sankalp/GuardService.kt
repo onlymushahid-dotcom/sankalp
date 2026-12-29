@@ -37,6 +37,8 @@ class GuardService : AccessibilityService() {
                 val txt = screenText()
                 if (txt.contains("sankalp") && DANGER.any { txt.contains(it) }) {
                     punish("Sankalp protection ON hai. Band karne ki request app mein karo.")
+                } else if (txt.contains("private dns") && txt.contains("hostname")) {
+                    punish("Private DNS badalna band hai. Pehle app mein protection OFF ka wait poora karo.")
                 }
             } else if (Usage.APPS.containsKey(pkg)) {
                 if (!defaultIsOurs()) punish("Pehle Sankalp keyboard default karo.")

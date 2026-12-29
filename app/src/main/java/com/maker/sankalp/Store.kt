@@ -450,4 +450,11 @@ object Store {
         }
         return true
     }
+
+    // ---------- Private DNS (website blocking) ----------
+
+    fun dnsHost(c: Context): String = p(c).getString("dnsh", "family-dns.cloudflare.com") ?: "family-dns.cloudflare.com"
+    fun setDnsHost(c: Context, v: String) { p(c).edit().putString("dnsh", v).apply() }
+    fun dnsWanted(c: Context): Boolean = p(c).getBoolean("dnsw", false)
+    fun setDnsWanted(c: Context, v: Boolean) { p(c).edit().putBoolean("dnsw", v).apply() }
 }
